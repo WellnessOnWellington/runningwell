@@ -1934,6 +1934,7 @@
   .an-shade-note { display:flex; align-items:flex-start; gap:0.45rem; font-size:0.7rem; color:var(--muted); font-weight:600; margin-top:0.5rem; line-height:1.45; }
   .an-shade-key { flex:0 0 auto; width:14px; height:12px; border-radius:3px; background:#F6EEF0; border:1.5px solid #F6EEF0; margin-top:1px; }
   .an-shade-key.dashed { border:1.5px dashed var(--dusty); }
+  .an-shade-key.an-mark-key { background:none; border:1.6px solid #8B2535; }
   /* Person panel */
   #an-person-back { position:fixed; inset:0; background:rgba(45,36,38,0.28); z-index:300; display:none; }
   #an-person-back.open { display:block; }
@@ -10523,6 +10524,32 @@ function anAxisAt(labels,i,cx,H,slot){
 }
 const anTrendLab=s=>{ const d=new Date(s+'T12:00:00'); return d.getDate()+' '+d.toLocaleDateString('en-AU',{month:'short'}).slice(0,3); };
 function anRecentStarts(n){ const out=[]; for(let i=n-1;i>=0;i--) out.push(getPayPeriodStart(_anPPOffset-i)); return out; }
+/* Chart range ANCHORED to the last complete pay period (Joel, 27 Nov 2026). Trend charts
+   used to end with the period chosen in the picker, so stepping the picker back to July
+   moved the whole chart back and July read as "the latest". Now the newest point is always
+   the last finished fortnight, far right, going back 3/6/12 months; the picker only marks
+   its period on the chart (anChartMark). A period older than the range stretches the range
+   back to include it. The running period is left off: it is incomplete and reads as a drop.
+   Offset -1 is always the last complete period — offset 0 contains today. */
+function anChartStarts(){
+  anTrendStarts();
+  const n=Math.max(AN_TRENDS[_anTrend].n, -_anPPOffset);
+  const out=[]; for(let i=n;i>=1;i--) out.push(getPayPeriodStart(-i)); return out;
+}
+// Index of the picker's period in a chart range, or -1 (the running period is never charted).
+function anChartMark(starts){ return starts.indexOf(getPayPeriodStart(_anPPOffset)); }
+function anChartMarkNote(starts){
+  const last=starts[starts.length-1], i=anChartMark(starts);
+  let t=`Newest point: ${escHtml(anPeriodLabel(last))}, the last complete pay period.`;
+  t+=i>=0?` Outlined: ${escHtml(anPeriodLabel(starts[i]))}, the period selected at the top.`
+    :` The selected period (${escHtml(anPeriodLabel(getPayPeriodStart(_anPPOffset)))}) is still running, so it joins the charts once it ends.`;
+  return `<div class="an-shade-note"><span class="an-shade-key an-mark-key" aria-hidden="true"></span>${t}</div>`;
+}
+// Outline drawn behind a chart's columns for the marked period.
+function anMarkRect(mark,L,slot,H){
+  if(mark==null||mark<0) return '';
+  return `<rect x="${(L+mark*slot+1).toFixed(1)}" y="1" width="${(slot-2).toFixed(1)}" height="${H-2}" rx="6" fill="none" stroke="#8B2535" stroke-width="1.6"><title>Selected pay period</title></rect>`;
+}
 function anInScope(emp, group=_anGroup){ return !!emp&&!emp.is_placeholder&&(!group||staffGroupFor(emp)===group); }
 function anEmpById(){ return new Map(_emps.map(e=>[String(e.id),e])); }
 function anName(emp){ return emp?.name||'Unknown'; }
@@ -10780,6 +10807,7 @@ function anStack(labels, series, opts={}){
   let s=`<svg class="an-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escHtml(opts.aria||'')}">`+(opts.defs?`<defs>${opts.defs}</defs>`:'');
   if(opts.shade) opts.shade.forEach((sh,i)=>{ if(!sh) return;
     s+=`<rect x="${(L+i*slot+3).toFixed(1)}" y="2" width="${(slot-6).toFixed(1)}" height="${H-4}" rx="6" fill="#F6EEF0"${sh==='current'?' stroke="#D4899A" stroke-dasharray="4 3"':''}><title>${sh==='current'?'Still running — incomplete':'Before 11 Aug 2026 — may be incomplete'}</title></rect>`; });
+  s+=anMarkRect(opts.mark,L,slot,H);
   [0,0.5,1].forEach(f=>{ const yy=T+ph*(1-f); s+=`<line x1="${L}" x2="${W-R}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#F0E4E7"/><text x="${L-6}" y="${(yy+4).toFixed(1)}" class="an-ax" text-anchor="end">${opts.percent?Math.round(f*100)+'%':escHtml(fmt(max*f))}</text>`; });
   labels.forEach((lab,i)=>{
     const x=L+i*slot+(slot-bw)/2; let yy=T+ph;
@@ -11188,6 +11216,7 @@ function anDualLine(labels, a, b, opts={}){
   const ya=v=>T+(a1-v)/((a1-a0)||1)*ph, yb=v=>T+(b1-v)/b1*ph;
   let s=`<svg class="an-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escHtml(opts.aria||'')}">`;
   if(opts.shade) opts.shade.forEach((sh,i)=>{ if(!sh) return; s+=`<rect x="${(L+i*slot+2).toFixed(1)}" y="2" width="${(slot-4).toFixed(1)}" height="${H-4}" rx="6" fill="#F6EEF0"${sh==='current'?' stroke="#D4899A" stroke-dasharray="4 3"':''}/>`; });
+  s+=anMarkRect(opts.mark,L,slot,H);
   [0,0.5,1].forEach(f=>{ const yy=T+ph*(1-f);
     s+=`<line x1="${L}" x2="${W-R}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="#F0E4E7"/>`;
     s+=`<text x="${L-6}" y="${(yy+4).toFixed(1)}" class="an-ax" text-anchor="end" style="fill:#2D2426">${Math.round(a0+(a1-a0)*f)}h</text>`;
@@ -11205,7 +11234,7 @@ function anDualLine(labels, a, b, opts={}){
 }
 function anRenderPayCat(){
   const r=AN_REPORTS.find(x=>x.id==='paycat');
-  const starts=anTrendStarts(), Ps=starts.map(s=>anPeriod(s)), M=Ps.map(anMix);
+  const starts=anChartStarts(), Ps=starts.map(s=>anPeriod(s)), M=Ps.map(anMix), mark=anChartMark(starts);
   // Headline is always the selected period against the one before, whatever the trend range.
   const P=anPeriod(getPayPeriodStart(_anPPOffset)), m=anMix(P), pm=anMix(anPeriod(getPayPeriodStart(_anPPOffset-1)));
   const kinds=AN_KINDS.filter(x=>x.k!=='unpaid');
@@ -11226,8 +11255,8 @@ function anRenderPayCat(){
   </div>`;
   const shade=anShadeFor(starts);
   // Full width, one above the other: 13 periods side by side made both too small to read.
-  h+=`${anChartCard('Cost-weighted hours and penalty-rate share',anTrendDesc(starts)+'. '+'Cost-weighted hours track staff cost in base-rate hours; the dashed line shows how much of the worked time was at penalty rates — so you can see whether a rise in cost came from more hours or from more penalty hours.',anDualLine(starts.map(anTrendLab),M.map(x=>x.weighted),M.map(x=>x.penShare||0),{shade,skip:anTrendNoData(starts),tipLabels:starts.map(anPeriodLabel),aria:'Cost-weighted hours and penalty-rate share, last thirteen pay periods'})+anShadeNote(shade),anTrendSeg())}
-    ${anChartCard('Paid hours by category',anTrendDesc(starts)+'. Hover a period for its figures.',anStack(starts.map(anTrendLab),kinds.map(x=>({label:x.label,color:x.color,values:M.map(mm=>mm.k[x.k])})),{shade,tipLabels:starts.map(anPeriodLabel),tipFmt:v=>anH(v)+'h',fmt:v=>Math.round(v)+'h',aria:'Paid hours by pay category, last thirteen pay periods'})+anLegend(kinds),anTrendSeg())}`;
+  h+=`${anChartCard('Cost-weighted hours and penalty-rate share',anTrendDesc(starts)+'. '+'Cost-weighted hours track staff cost in base-rate hours; the dashed line shows how much of the worked time was at penalty rates — so you can see whether a rise in cost came from more hours or from more penalty hours.',anDualLine(starts.map(anTrendLab),M.map(x=>x.weighted),M.map(x=>x.penShare||0),{shade,mark,skip:anTrendNoData(starts),tipLabels:starts.map(anPeriodLabel),aria:'Cost-weighted hours and penalty-rate share by pay period'})+anChartMarkNote(starts)+anShadeNote(shade),anTrendSeg())}
+    ${anChartCard('Paid hours by category',anTrendDesc(starts)+'. Hover a period for its figures.',anStack(starts.map(anTrendLab),kinds.map(x=>({label:x.label,color:x.color,values:M.map(mm=>mm.k[x.k])})),{shade,mark,tipLabels:starts.map(anPeriodLabel),tipFmt:v=>anH(v)+'h',fmt:v=>Math.round(v)+'h',aria:'Paid hours by pay category by pay period'})+anLegend(kinds)+anChartMarkNote(starts)+anShadeNote(shade),anTrendSeg())}`;
   const rows=kinds.filter(x=>m.k[x.k]>0||pm.k[x.k]>0).map(x=>{ const d=m.k[x.k]-pm.k[x.k], w=x.k==='evening'?'1.125–1.15':(AN_WEIGHT[x.k]??1).toFixed(x.k==='ph'?1:(AN_WEIGHT[x.k]%1?1:0));
     return `<tr><td><span class="an-sw" style="background:${x.color}"></span>${escHtml(x.label)}</td><td class="n">${anH(m.k[x.k])}</td><td class="n">${anPct(m.total?m.k[x.k]/m.total*100:null,1)}</td><td class="n an-flat">${Math.abs(d)<0.005?'–':(d>0?'▲ ':'▼ ')+Math.abs(d).toFixed(2)}</td><td class="n an-flat">×${w}</td></tr>`; });
   if(rows.length) rows.push(`<tr class="an-total"><td>Total</td><td class="n">${anH(m.total)}</td><td class="n">100%</td><td class="n an-flat">${(()=>{const d=m.total-pm.total; return Math.abs(d)<0.005?'–':(d>0?'▲ ':'▼ ')+Math.abs(d).toFixed(2);})()}</td><td class="n">${anH(m.weighted)} <span class="an-flat">weighted</span></td></tr>`);
