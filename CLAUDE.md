@@ -197,6 +197,18 @@ else pushes normally.
   each re-check rather than trusting a hidden button. Note Eddie Lam is a
   `manager`, so he cannot set his own break exception.
 
+- **Nurse pay is judged per SHIFT, not per entry, from 1 Dec 2026 (`nurseShiftCtx`).** A nurse's
+  worked entries on one day with gaps of 60 min or less are one shift (EA cl 13.6.1 meal interval
+  is 30-60 min): the afternoon test (start >= 12:00 AND finish > 18:00, EA cl 13.2) runs on the
+  whole shift, the gap is unpaid, and the 30-min break is topped up on the longest piece only if
+  gaps + breaks fall short. Siblings are only READY + timed entries after `myobDedupEntries` — what
+  the export pays — so a split day prices as one shift only once every piece is locked. Date-
+  effective (`NURSE_SHIFT_RULE_FROM`): before it, the old per-entry rule (end >= 18:00) is kept
+  verbatim so finalised periods reprice as paid. Found on Sue McKellar 30 Nov 2026 (WFH then
+  clinic, WFH hours paid Base). Any new caller pricing entries that are not in `_entries` must pass
+  `dayEntries` (and `shiftsSrc`) to `calcMYOBRows`, as the PDF and `anForecast` do, or the day
+  will not chain. Non-nurses are untouched — their two touching entries still skip the break.
+
 - **Marking a public holiday is payroll data, not decoration.** It pays everyone
   who WORKED that day at the Public Holiday category instead of their weekday or
   evening rate (2.5x in MYOB), and drives the hours cell, the fortnight totals,

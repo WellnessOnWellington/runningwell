@@ -3695,7 +3695,7 @@
           <div style="padding:0.5rem 0 1.25rem;">
             <div style="font-size:0.82rem;color:var(--charcoal);font-weight:700;margin-bottom:0.2rem;">Running Well</div>
             <div style="font-size:0.78rem;color:var(--muted);margin-bottom:0.1rem;">Built by Dr Joel Jaya</div>
-            <div id="about-version" style="font-size:0.78rem;color:var(--muted);">Version 4.0 &middot; November 2026</div>
+            <div id="about-version" style="font-size:0.78rem;color:var(--muted);">Version 4.1 &middot; December 2026</div>
           </div>
           <div style="border-top:1.5px solid var(--border);padding-top:1rem;">
             <div style="font-size:0.72rem;font-weight:800;text-transform:uppercase;letter-spacing:0.07em;color:var(--muted);margin-bottom:0.75rem;">Release History</div>
@@ -3703,6 +3703,13 @@
                  rule, never by hand: fading per row was forgotten at every bump from v2.2 to v3.3,
                  which left eleven old releases looking current. -->
             <div class="about-history" style="display:flex;flex-direction:column;gap:0.85rem;">
+              <div style="display:flex;gap:0.75rem;align-items:baseline;">
+                <div style="font-size:0.72rem;font-weight:800;color:var(--burgundy);white-space:nowrap;min-width:3.5rem;">v4.1</div>
+                <div>
+                  <div style="font-size:0.76rem;font-weight:700;color:var(--charcoal);margin-bottom:0.15rem;">December 2026 &mdash; Split shifts for nurses</div>
+                  <div style="font-size:0.74rem;color:var(--muted);line-height:1.5;">A nurse's day entered in two parts &mdash; working from home, then travel, then the clinic &mdash; is now paid as one shift when the gap is an hour or less, as the nurses' agreement treats it: the afternoon rate applies to the whole shift when it starts at noon or later and finishes after 6 pm, and the gap is the unpaid meal break. From the pay period starting 1 December; earlier periods are unchanged.</div>
+                </div>
+              </div>
               <div style="display:flex;gap:0.75rem;align-items:baseline;">
                 <div style="font-size:0.72rem;font-weight:800;color:var(--burgundy);white-space:nowrap;min-width:3.5rem;">v4.0</div>
                 <div>
@@ -5272,8 +5279,8 @@ function showLoading(on) {
 // them. The static text in the markup is only what shows before that handler runs, so
 // editing it alone changes nothing — which is how v3.0 shipped still reading 2.7, and
 // v2.7 before it shipped reading 2.6. Bump these, and keep the markup in step.
-const APP_VERSION='4.0';
-const APP_VERSION_DATE='November 2026';
+const APP_VERSION='4.1';
+const APP_VERSION_DATE='December 2026';
 const _ROLES=['Receptionist','Nurse','Manager'];
 // The single per-role threshold: within it, no prompt/flag and the shift auto-approves;
 // beyond it, a gap decision is required before the shift can be locked or exported.
@@ -7251,7 +7258,10 @@ function tsBuildRow(emp, date, shift, entry, splitSegment=false){
   const paidExpected=expectedPaidBreakMins(breakShiftHours);
   const unpaidActual=entry?.unpaidBreakMins!=null?entry.unpaidBreakMins:unpaidExpected;
   const paidActual=entry?.paidBreakMins??null;
-  const showBreakRow=!!entry&&(unpaidExpected>0||paidExpected>0||entry.unpaidBreakMins!=null||entry.paidBreakMins!=null);
+  // A nurse's split day paid as one shift (nurseShiftCtx) — said here, or the hours and the
+  // category on this row would not be explicable from the row alone.
+  const splitShift=(entry&&!isLeaveShift)?nurseShiftCtx(entry,emp,shift):null;
+  const showBreakRow=!!entry&&(unpaidExpected>0||paidExpected>0||entry.unpaidBreakMins!=null||entry.paidBreakMins!=null||!!splitShift);
   const breakUnderExpected=unpaidExpected>0&&unpaidActual<unpaidExpected;
   const breakEditable=!locked&&!(effectiveAutoApproved&&!autoOverridden);
   const breakGapDecisionHtml=!breakUnderExpected?'':
@@ -7276,6 +7286,7 @@ function tsBuildRow(emp, date, shift, entry, splitSegment=false){
         </div>
         ${breakGapDecisionHtml?`<div>${breakGapDecisionHtml}</div>`:''}
         ${entry?.breakNote?`<div style="font-size:0.72rem;color:var(--muted);font-style:italic;">${entry.breakNote}</div>`:''}
+        ${splitShift?`<div class="ts-split-shift-note" style="font-size:0.72rem;color:var(--muted);">Paid as one shift ${minToTimeStr(splitShift.start)}–${minToTimeStr(splitShift.end)} with ${splitShift.pieces===2?'the other entry':'the other entries'} this day · ${splitShift.gapMins} min between them unpaid as the meal break${splitShift.topUpHere?` · ${splitShift.topUpHere} min more break deducted here to make up the meal break`:''}</div>`:''}
       </div>
     </div>`;
 
@@ -8472,8 +8483,101 @@ const MYOB_CATS={
   'Casual':          {day:'casual Day CE',evening:'Casual evening CE',saturday:'Casual WoW weekend',sunday:'Casual WoW weekend',publicHoliday:null,annualLeave:null,personalLeave:null,compassionateLeave:null,longServiceLeave:null,unpaidLeave:null,isNurse:false},
 };
 
-function calcMYOBRows(entry, emp, isPH=false, shift=null){
-  const rows=_calcMYOBRowsBase(entry, emp, isPH, shift);
+/* NURSES: ONE SHIFT ACROSS A SHORT GAP (Joel, 3 Dec 2026; in force from 1 Dec 2026).
+
+   The nurses' EA (cl 13.2, from the Nurses Award) pays the 12.5% afternoon loading on the WHOLE
+   shift when the shift starts no earlier than 12:00 and finishes after 18:00. Pay used to judge
+   that per ENTRY, so a day entered in two pieces lost it: Sue McKellar 30 Nov 2026, WFH
+   13:30-16:00 then clinic 16:45-20:30 (45 min travel between), paid 2.5h Base + 3.75h Nurse
+   Evening instead of 6.25h Nurse Evening. The roster keeps the two blocks apart on purpose —
+   Who's On reads the WFH lane from them — so the fix belongs here, not in how the day is entered.
+
+   Rule: a nurse's WORKED entries on one day with gaps of NURSE_SHIFT_MAX_GAP_MINS (60) or less
+   between them are one shift. 60 because cl 13.6.1 sets the meal interval at 30-60 min unpaid,
+   free of duty; a longer gap is two shifts. Judged from the entries' own paid times (what was
+   worked), never the roster.
+     - Afternoon test on the whole shift: first start >= 12:00 AND last finish > 18:00.
+     - The gap is unpaid in full (it was never an entry). The 30-min break is TOPPED UP only when
+       the shift's worked time reaches 6h and the gaps plus the breaks already deducted fall short
+       — so two touching entries cannot skip the break, and a 45-min gap is not docked a second
+       30 by the top-up. A piece of 6h+ keeps its OWN break as it always has (6h without a meal
+       break breaches cl 13.6.1 whatever comes after it), so 12:30-19:00 + 19:45-20:30 is 30 +
+       45 unpaid. The top-up lands on ONE piece (the longest), so nothing is deducted twice, and
+       never where a manager chose "Pay reported break" on any piece of the shift — an explicit
+       decision outranks the rule.
+   Siblings are what the EXPORT would pay: entries that are ready (locked / auto-approved, same
+   test as exportMYOBSelected), timed, then myobDedupEntries. So an unlocked stray tap cannot lift
+   a locked piece to evening, a top-up cannot sit on a piece the file will not carry, and a stray
+   duplicate (Michelle 18 Nov: an 08:30-20:10 row beside the real 08:30-13:00 and 18:30-20:10) can
+   never widen a shift. Consequence: a split day only prices as one shift once every piece is
+   locked — until then each piece shows its standalone figure, which is what an export of the
+   ready rows would pay. The entry being priced is always included, ready or not. Every piece,
+   including that one, is timed against tsShiftForEntry — not the caller's block — so the
+   timesheet row, the PDF and the export agree on where the top-up lands. An entry dedup drops,
+   or an object not in _entries at all, gets no context and is priced exactly as before. Leave
+   rows never chain.
+
+   DATE-EFFECTIVE, like break exceptions: paid hours are recomputed on every render and export,
+   so without the date this would re-rate finalised periods already sent to MYOB. Before the
+   date, nurse pricing is byte-for-byte the old rule (end >= 18:00, per entry). */
+const NURSE_SHIFT_RULE_FROM='2026-12-01';   // first day of the pay period after the last finalised one
+const NURSE_SHIFT_MAX_GAP_MINS=60;
+function _isNurseEmp(emp){ return !!(emp?.classification&&MYOB_CATS[emp.classification]?.isNurse); }
+/* dayEntries / shiftsSrc: optional — for callers working from data other than _entries and
+   _rosterShifts: the Staff Portal PDF (its own cache) and Analytics (prices the roster as synthetic
+   entries). dayEntries must hold the entry itself plus the rest of that employee's day. */
+function nurseShiftCtx(entry, emp, shift=null, dayEntries=null, shiftsSrc=_rosterShifts){
+  if(!entry||!_isNurseEmp(emp)) return null;
+  if(!(entry.date>=NURSE_SHIFT_RULE_FROM)) return null;    // also null for a missing date
+  if(entry.payrollType||entry.leaveType) return null;
+  const SS=shiftsSrc||[];
+  let raw=(dayEntries||_entries||[]).filter(e=>!e.deleted&&String(e.employeeId)===String(entry.employeeId)&&e.date===entry.date);
+  if(!raw.some(e=>e===entry||(entry.id!=null&&e.id===entry.id))) return null;   // not a known entry: never chains
+  // Callers often hold a COPY (groupEntriesByDay spreads every row; the row preview swaps times
+  // in) — price that copy in place of the stored row it came from.
+  raw=raw.map(e=>(entry.id!=null&&e.id===entry.id)?entry:e);
+  // What the export would pay (see above): ready and timed. The priced entry itself always stays.
+  const timed=e=>(e.finalStart||e.clockIn)&&(e.finalEnd||e.clockOut);
+  raw=raw.filter(e=>e===entry||(timed(e)&&tsIsEntryReady(e,SS,[emp])));
+  const pool=myobDedupEntries(raw,SS);
+  if(!pool.includes(entry)) return null;                     // dropped as a duplicate: not paid, so not part of a shift
+  const pieces=[];
+  pool.forEach(e=>{
+    if(e.deleted||e.payrollType||e.leaveType) return;
+    const sh=tsShiftForEntry(e,SS);
+    const {finalStart:fs,finalEnd:fe}=resolveFinalTimes(e,sh,emp);
+    if(!fs||!fe) return;
+    const s=timeToMin(fs), en=timeToMin(fe);
+    if(!(en>s)) return;
+    pieces.push({e,s,en});
+  });
+  const me=pieces.find(p=>p.e===entry);
+  if(!me) return null;
+  pieces.sort((a,b)=>a.s-b.s||a.en-b.en);
+  // Chain on the running end, so a piece nested inside an earlier one cannot split the shift.
+  const chains=[];
+  pieces.forEach(p=>{
+    const c=chains[chains.length-1];
+    if(c&&p.s-c.end<=NURSE_SHIFT_MAX_GAP_MINS){
+      c.gap+=Math.max(0,p.s-c.end);
+      c.end=Math.max(c.end,p.en);
+      c.items.push(p);
+    }else chains.push({start:p.s,end:p.en,gap:0,items:[p]});
+  });
+  const ch=chains.find(c=>c.items.includes(me));
+  if(!ch||ch.items.length<2) return null;                    // a lone entry: priced exactly as before
+  const workedMins=(ch.end-ch.start)-ch.gap;
+  const breaksAlready=ch.items.reduce((a,p)=>a+effectiveUnpaidBreakMins(p.e,(p.en-p.s)/60),0);
+  const expected=expectedUnpaidBreakMins(workedMins/60,emp.id,entry.date);
+  const mgrChoseReported=ch.items.some(p=>p.e.breakGapDecision==='reported');
+  const topUp=mgrChoseReported?0:Math.max(0,expected-ch.gap-breaksAlready);
+  const longest=ch.items.reduce((b,p)=>(p.en-p.s)>(b.en-b.s)?p:b,ch.items[0]);
+  return {start:ch.start,end:ch.end,gapMins:ch.gap,workedMins,pieces:ch.items.length,
+          topUpMins:topUp,topUpHere:longest===me?topUp:0};
+}
+
+function calcMYOBRows(entry, emp, isPH=false, shift=null, dayEntries=null, shiftsSrc=_rosterShifts){
+  const rows=_calcMYOBRowsBase(entry, emp, isPH, shift, dayEntries, shiftsSrc);
   if(!rows.length) return rows;
   const cats=emp?.classification?MYOB_CATS[emp.classification]:null;
   // Only leave types that generate MYOB rows — 'unpaid', 'pay_to_roster', 'pay_to_roster_start' intentionally omitted
@@ -8482,17 +8586,20 @@ function calcMYOBRows(entry, emp, isPH=false, shift=null){
   if(entry.leaveTypeGapStart&&entry.leaveGapHoursStart>0){const c=gapCatMap[entry.leaveTypeGapStart];if(c)rows.push({cat:c,hours:entry.leaveGapHoursStart});}
   return rows;
 }
-function _calcMYOBRowsBase(entry, emp, isPH=false, shift=null){
+function _calcMYOBRowsBase(entry, emp, isPH=false, shift=null, dayEntries=null, shiftsSrc=_rosterShifts){
   const {finalStart:start, finalEnd:end}=resolveFinalTimes(entry, shift, emp);
   if(!start||!end) return [];
   const startMins=timeToMin(start);
   const endMins=timeToMin(end);
   if(endMins<=startMins) return [];
   const rawHours=(endMins-startMins)/60;
+  // A nurse's split day priced as one shift — null for everyone and everything else. See nurseShiftCtx.
+  const nurseShift=nurseShiftCtx(entry, emp, shift, dayEntries, shiftsSrc);
   // empId/date come from the entry itself here — see effectiveUnpaidBreakMins.
   // This is the export path, so an entry dated before a break exception starts
   // is deducted the standard 30, which is what the finalised period was paid.
-  const unpaidBreakMins=effectiveUnpaidBreakMins(entry,rawHours);
+  // Plus this piece's share of a split shift's meal-break top-up (0 unless it carries it).
+  const unpaidBreakMins=effectiveUnpaidBreakMins(entry,rawHours)+(nurseShift?nurseShift.topUpHere:0);
   const totalHours=Math.max(0,rawHours-unpaidBreakMins/60);
   if(totalHours<=0) return [];
   const payrollType=entry.payrollType||entry.leaveType||'';
@@ -8532,7 +8639,24 @@ function _calcMYOBRowsBase(entry, emp, isPH=false, shift=null){
   // Casual employment type overrides categories to casual Day CE / Casual evening CE
   if(cats.isNurse){
     const nurseCats=emp?.type==='Casual'?MYOB_CATS['Casual']:cats;
-    return [{cat:endMins>=SPLIT?nurseCats.evening:nurseCats.day,hours:totalHours}];
+    // Before NURSE_SHIFT_RULE_FROM: the old rule, untouched, so finalised periods reprice as paid.
+    if(!(entry.date>=NURSE_SHIFT_RULE_FROM))
+      return [{cat:endMins>=SPLIT?nurseCats.evening:nurseCats.day,hours:totalHours}];
+    /* EA cl 13.2 afternoon shift, judged on the whole shift (nurseShiftCtx) or this entry alone:
+       starts no earlier than 12:00 and finishes AFTER 18:00 → every hour at the evening rate. */
+    const shS=nurseShift?nurseShift.start:startMins, shE=nurseShift?nurseShift.end:endMins;
+    if(shS>=12*60&&shE>SPLIT) return [{cat:nurseCats.evening,hours:totalHours}];
+    /* Started before noon and finished after 18:00: a day worker staying late, not an afternoon
+       shift. The hours after 18:00 are paid as evening (EA cl 13.3/13.4 pay hours after 6 pm
+       above ordinary), the rest at base — the split the HSSE rule below uses, break taken from
+       the base part. Before 3 Dec 2026 the whole shift went to evening; no PAID entry since
+       11 Aug 2026 had this shape. */
+    if(shE>SPLIT&&endMins>SPLIT){
+      if(startMins>=SPLIT) return [{cat:nurseCats.evening,hours:totalHours}];
+      const base=Math.max(0,(SPLIT-startMins)/60-unpaidBreakMins/60);
+      return [{cat:nurseCats.day,hours:base},{cat:nurseCats.evening,hours:Math.max(0,(endMins-SPLIT)/60)}];
+    }
+    return [{cat:nurseCats.day,hours:totalHours}];
   }
 
   // Split at 18:00 — break deducted from base portion only
@@ -9170,6 +9294,10 @@ function dlTsGeneratePDF(emp,fnDays,fnLabel,jsPDF,logo,shiftsSrc=_rosterShifts,e
       const rawM=Math.max(0,timeToMin(finalOut)-timeToMin(finalIn));
       expBreakMins=expectedUnpaidBreakMins(rawM/60,entry.employeeId,entry.date);
       displayUnpaid=effectiveUnpaidBreakMins(entry,rawM/60,entry.employeeId,entry.date);
+      // A nurse's split day carries its meal-break top-up on one piece — same figure the export
+      // deducts (nurseShiftCtx), read from this PDF's own data so the Staff Portal copy agrees.
+      const _nsc=nurseShiftCtx(entry,emp,_leaveShiftForRow(entry,shift,shiftsSrc),entriesSrc,shiftsSrc);
+      if(_nsc) displayUnpaid+=_nsc.topUpHere;
       hrs=Math.max(0,rawM-displayUnpaid)/60;
     }
     if(hrs!=null&&hrs>0) totalWorked+=hrs;
@@ -11276,6 +11404,21 @@ function anForecast(P, before){
   const byId=anEmpById();
   const leaveTypeFor=new Map(_entries.filter(e=>!e.deleted&&e.leaveType&&e.shiftId).map(e=>[String(e.shiftId),e.leaveType]));
   const proj={}; AN_KINDS.forEach(k=>proj[k.k]=0);
+  // Priced the way payroll would price each block if it were worked exactly as rostered. Built
+  // first for the whole day, so a nurse's split day is priced as one shift (nurseShiftCtx) the
+  // way the real entries will be.
+  const synthOf=new Map(), synthDay=new Map();
+  P.rostered.forEach(r=>{
+    if((before&&r.date>=before)||r.onLeave) return;
+    const s=r.shift, emp=r.emp;
+    const st=String(s.start_time).slice(0,5), en=String(s.end_time).slice(0,5);
+    const synth={id:'_an_'+s.id,employeeId:emp.id,date:s.date,clockIn:st,clockOut:en,finalStart:st,finalEnd:en,
+      payrollType:null,leaveType:null,unpaidBreakMins:null,locked:true,role:emp.role};
+    synthOf.set(r,synth);
+    const k=String(emp.id)+'|'+s.date;
+    if(!synthDay.has(k)) synthDay.set(k,[]);
+    synthDay.get(k).push(synth);
+  });
   P.rostered.forEach(r=>{
     if(before&&r.date>=before) return;
     const s=r.shift, emp=r.emp;
@@ -11284,11 +11427,8 @@ function anForecast(P, before){
       proj[lt==='unpaid_leave'?'unpaid':'leave']+=r.paid;
       return;
     }
-    // Priced the way payroll would price this block if it were worked exactly as rostered.
-    const st=String(s.start_time).slice(0,5), en=String(s.end_time).slice(0,5);
-    const synth={id:'_an_'+s.id,employeeId:emp.id,date:s.date,clockIn:st,clockOut:en,finalStart:st,finalEnd:en,
-      payrollType:null,leaveType:null,unpaidBreakMins:null,locked:true,role:emp.role};
-    calcMYOBRows(synth,byId.get(String(emp.id)),_publicHolidays?.has(s.date)||false,s).forEach(x=>{
+    const synth=synthOf.get(r);
+    calcMYOBRows(synth,byId.get(String(emp.id)),_publicHolidays?.has(s.date)||false,s,synthDay.get(String(emp.id)+'|'+s.date)).forEach(x=>{
       let kind=anCatKind(x.cat); const dow=new Date(s.date+'T12:00:00').getDay();
       if(kind==='saturday'||kind==='sunday') kind=dow===0?'sunday':(dow===6?'saturday':kind);
       proj[kind]+=x.hours;
